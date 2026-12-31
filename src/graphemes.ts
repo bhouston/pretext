@@ -53,6 +53,11 @@ function parseGraphemeRules(table: GraphemeTable): GraphemeRules {
 const graphemeRules: Partial<Record<GraphemeTable, GraphemeRules>> = {}
 
 // nsBidiUtils.h:84-90
+/**
+ * The characters with the Unicode property Bidi_Control.
+ * @requires Number.isInteger(cp) && 0 <= cp && cp <= 0x10FFFF
+ * @ensures bidiControl: result === (cp === 0x061C || cp === 0x200E || cp === 0x200F || (0x202A <= cp && cp <= 0x202E) || (0x2066 <= cp && cp <= 0x2069))
+ */
 export function isBidiControl(cp: number): boolean {
   return ((cp & 0xff00) === 0x2000 && ((cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || (cp & ~1) === 0x200e)) ||
     cp === 0x061c
