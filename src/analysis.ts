@@ -107,6 +107,11 @@ export type ParagraphItems = {
 const collapsibleWhitespaceRunRe = /[ \t\n\r\f]{2,}|[\t\n\r\f]/g
 const needsWhitespaceNormalizationRe = /[\t\n\r\f]| {2,}|^ | $/
 
+/**
+ * @ensures spaces: implies(code === 0x20 || code === 0x09 || code === 0x0A, result)
+ * @ensures carriageReturn: implies(code === 0x0D, result === (scan === 'blink'))
+ * @ensures others: implies(result, code === 0x20 || code === 0x09 || code === 0x0A || code === 0x0D)
+ */
 function isSegmentBreakRunSpace(code: number, scan: AnalysisProfile['lineBreakScan']): boolean {
   return code === 0x20 || code === 0x09 || code === 0x0A || (code === 0x0D && scan === 'blink')
 }
@@ -167,8 +172,20 @@ export function removeSkippableSegmentBreaks(text: string, profile: AnalysisProf
 // run reads through the bidi controls in it and after it (TransformText, nsTextFrameUtils.cpp:
 // 319-345), so there it is the first white space after the last character that is neither, and
 // the controls stay.
+/**
+ * @requires Number.isInteger(from) && 0 <= from && from <= text.length
+ * @ensures inRange: from <= result && result <= text.length
+ * @ensures startsAtSpace: implies(result < text.length, ' \t\n\r\f'.includes(text[result]))
+ * @ensures takesLast: implies(from < text.length && ' \t\n\r\f'.includes(text[text.length - 1]), result < text.length)
+ */
 function getTrailingCollapsibleStart(text: string, from: int, scan: AnalysisProfile['lineBreakScan']): int {
   let start = text.length
+  /**
+   * @invariant from - 1 <= i && i < start && start <= text.length
+   * @invariant implies(start < text.length, ' \t\n\r\f'.includes(text[start]))
+   * @invariant implies(i < text.length - 1 && ' \t\n\r\f'.includes(text[text.length - 1]), start < text.length)
+   * @decreases i + 1
+   */
   for (let i = text.length - 1; i >= from; i--) {
     const code = text.charCodeAt(i)
     if (isCollapsibleSpaceCode(code)) start = i
@@ -182,6 +199,10 @@ const maybeEastAsianRe = /[\u1100-\uFFFF]/
 
 // Normal white space after the segment break transformation: each run of SPACE, TAB, LF,
 // CR and FF becomes one space, or nothing at either end.
+/**
+ * @ensures notLonger: result.length <= text.length
+ * @ensures same: implies(!/[ \t\n\r\f]/.test(text), result === text)
+ */
 function collapseWhitespaceNormal(text: string): string {
   if (!needsWhitespaceNormalizationRe.test(text)) return text
 
@@ -195,6 +216,11 @@ function collapseWhitespaceNormal(text: string): string {
   return normalized
 }
 
+/**
+ * @ensures noReturns: !result.includes('\r') && !result.includes('\f')
+ * @ensures notLonger: result.length <= text.length
+ * @ensures same: implies(!text.includes('\r') && !text.includes('\f'), result === text)
+ */
 function normalizeWhitespacePreWrap(text: string): string {
   if (!/[\r\f]/.test(text)) return text
   return text
@@ -204,6 +230,14 @@ function normalizeWhitespacePreWrap(text: string): string {
 
 const combiningMarkRe = /\p{M}/u
 
+/**
+ * @requires Number.isInteger(code) && 0 <= code && code <= 0xFFFF
+ * @ensures preserved: implies(whiteSpace === 'pre-wrap', implies(code === 0x20, result === PRESERVED_SPACE) && implies(code === 0x09, result === TAB) && implies(code === 0x0A, result === HARD_BREAK))
+ * @ensures collapsed: implies(whiteSpace === 'normal', result !== PRESERVED_SPACE && result !== TAB && result !== HARD_BREAK && implies(code === 0x20, result === SPACE))
+ * @ensures zeroWidth: (result === ZERO_WIDTH_BREAK) === (code === 0x200B) && (result === SOFT_HYPHEN) === (code === 0xAD)
+ * @ensures nextLine: (result === CONTROL) === (code === 0x85 && scan === 'webkit')
+ * @ensures text: implies(code > 0x20 && code !== 0x85 && code !== 0xAD && code !== 0x200B, result === TEXT)
+ */
 function classifySegmentBreakCode(code: number, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan']): SegmentKindCode {
   if (whiteSpace === 'pre-wrap') {
     if (code === 0x20) return PRESERVED_SPACE
@@ -226,6 +260,10 @@ function classifySegmentBreakCode(code: number, whiteSpace: WhiteSpaceMode, scan
   return TEXT
 }
 
+/**
+ * @requires Number.isInteger(code) && 0 <= code && code <= 0xFFFF
+ * @ensures result === (code === 0x20 || 0x09 <= code && code <= 0x0D && code !== 0x0B)
+ */
 export function isCollapsibleSpaceCode(code: number): boolean {
   return code === 0x20 || code === 0x09 || code === 0x0A || code === 0x0D || code === 0x0C
 }
@@ -280,20 +318,42 @@ function mapSourceLineBreaks(source: string, normalizedLength: number, sourceBre
 // without a hyphen, and Firefox, which drops soft hyphens from its text runs, has nothing there
 // (DROPPED). One with only soft hyphens before it on its chunk stays a soft hyphen: no line ends
 // at a chunk's start, and a line's start leaves either out.
+/**
+ * @requires 0 <= i && i < normalized.length && breaks.length === normalized.length + 1
+ * @requires Number.isInteger(code) && 0 <= code && code <= 0xFFFF
+ * @ensures separator: implies((code === 0x2028 || code === 0x2029) && breaks[i + 1] % (2 * FORCED_BREAK) >= FORCED_BREAK, result === HARD_BREAK)
+ * @ensures softHyphen: implies(code === 0xAD, result === SOFT_HYPHEN || result === ZERO_WIDTH_BREAK)
+ * @ensures firstHyphen: implies(code === 0xAD && i === 0, result === SOFT_HYPHEN)
+ */
 function classifySegmentUnit(normalized: string, breaks: Uint8Array, i: int, code: number, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan']): SegmentKindCode {
   if ((code === 0x2028 || code === 0x2029) && (breaks[i + 1]! & FORCED_BREAK) !== 0) return HARD_BREAK
   if (code === 0x00AD && (breaks[i + 1]! & SOFT_HYPHEN_BREAK) !== 0 && followsChunkContent(normalized, i)) return ZERO_WIDTH_BREAK
   return classifySegmentBreakCode(code, whiteSpace, scan)
 }
 
+/**
+ * @requires Number.isInteger(i) && 0 <= i && i <= normalized.length
+ * @ensures atStart: implies(i === 0, !result)
+ * @ensures afterLineFeed: implies(i > 0 && normalized[i - 1] === '\n', !result)
+ * @ensures afterContent: implies(i > 0 && normalized[i - 1] !== '\n' && normalized[i - 1] !== '\u00AD', result)
+ */
 function followsChunkContent(normalized: string, i: int): boolean {
   let j = i - 1
+  /**
+   * @invariant -1 <= j && j < i
+   * @invariant implies(j < i - 1, normalized[i - 1] === '\u00AD')
+   * @decreases j + 1
+   */
   while (j >= 0 && normalized.charCodeAt(j) === 0x00AD) j--
   return j >= 0 && normalized.charCodeAt(j) !== 0x0A
 }
 
 // Characters of these kinds share a segment when no break falls between them. Each
 // tab, hard break, ZWSP and NEL control stays its own segment.
+/**
+ * @requires Number.isInteger(kind) && 0 <= kind && kind <= OBJECT
+ * @ensures !result === (kind === ZERO_WIDTH_BREAK || kind === TAB || kind === ZERO_WIDTH_GLUE || kind === CONTROL || kind === HARD_BREAK || kind === OBJECT)
+ */
 function gathersKind(kind: number): boolean {
   return kind === TEXT || kind === SPACE || kind === PRESERVED_SPACE || kind === SOFT_HYPHEN
 }
@@ -301,6 +361,12 @@ function gathersKind(kind: number): boolean {
 // A control character that stays its own text segment, measured alone: the C0 and C1
 // controls that white-space normalization leaves as text, and the line and paragraph
 // separators where they don't end a line.
+/**
+ * @requires Number.isInteger(code) && 0 <= code && code <= 0xFFFF
+ * @ensures ascii: implies(code < 0x7F, result === (code <= 0x1F))
+ * @ensures c1: implies(0x7F <= code && code < 0xA0, result)
+ * @ensures separators: implies(code >= 0xA0, result === (code === 0x2028 || code === 0x2029))
+ */
 function isControlSegmentCode(code: number): boolean {
   return code < 0x20 || (code >= 0x7F && code <= 0x9F) || code === 0x2028 || code === 0x2029
 }

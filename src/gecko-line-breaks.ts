@@ -57,7 +57,16 @@ import {
 
 const CH_SHY = 0x00ad
 
+/**
+ * @requires 0 <= a && a <= 0xFFFF && 0 <= b && b <= 0xFFFF
+ * @ensures result === (0xD800 <= a && a <= 0xDBFF && 0xDC00 <= b && b <= 0xDFFF)
+ */
 const isSurrogatePair = (a: int, b: int) => (a & 0xfc00) === 0xd800 && (b & 0xfc00) === 0xdc00
+/**
+ * @requires 0xD800 <= a && a <= 0xDBFF && 0xDC00 <= b && b <= 0xDFFF
+ * @ensures astral: 0x10000 <= result && result <= 0x10FFFF
+ * @ensures pair: result === (a - 0xD800) * 0x400 + (b - 0xDC00) + 0x10000
+ */
 const combine = (a: int, b: int) => 0x10000 + ((a - 0xd800) << 10) + (b - 0xdc00)
 
 // East_Asian_Width H (2), F (3) or W (5), and 0 for any other value, which the first East Asian
@@ -67,12 +76,26 @@ let eastAsianWidths: ClassTable | null = null
 // --- Character classes ---
 
 // nsUnicodeProperties.h:202-207, nsUnicodeProperties.cpp:130-138
+/**
+ * @requires 0 <= cp && cp <= 0x10FFFF
+ * @ensures joiners: implies(cp === 0x200C || cp === 0x200D, result)
+ * @ensures skinTones: implies(0x1F3FB <= cp && cp <= 0x1F3FF, result)
+ * @ensures belowMarks: implies(cp < 0x300, !result)
+ * @ensures marks: implies(0x300 <= cp && cp <= 0x36F, result)
+ */
 function isClusterExtender(cp: int): boolean {
   return cp >= 0x0300 && (hasProperty(cp, MARK) || cp === 0x200c || cp === 0x200d || (cp >= 0xff9e && cp <= 0xff9f) ||
     (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0xe0020 && cp <= 0xe007f))
 }
 
 // nsUnicodeProperties.h:211-214, nsUnicodeProperties.cpp:140-147
+/**
+ * @requires 0 <= cp && cp <= 0x10FFFF
+ * @ensures joiners: implies(cp === 0x200C || cp === 0x200D, !result)
+ * @ensures skinTones: implies(0x1F3FB <= cp && cp <= 0x1F3FF, result)
+ * @ensures belowMarks: implies(cp < 0x300, !result)
+ * @ensures marks: implies(0x300 <= cp && cp <= 0x36F, result)
+ */
 function isClusterExtenderExcludingJoiners(cp: int): boolean {
   return cp >= 0x0300 && (hasProperty(cp, MARK) || (cp >= 0xff9e && cp <= 0xff9f) || (cp >= 0x1f3fb && cp <= 0x1f3ff) ||
     (cp >= 0xe0020 && cp <= 0xe007f))
@@ -96,6 +119,14 @@ function isEastAsianPunctuation(widths: ClassTable, cp: number): boolean {
 
 // gfxFontGroup::IsInvalidChar(char16_t), gfxTextRun.h:975-992. Below U+0100 it answers as
 // IsInvalidChar(uint8_t), gfxTextRun.h:971-973.
+/**
+ * @requires 0 <= ch && ch <= 0xFFFF
+ * @ensures printable: implies(0x20 <= ch && ch <= 0x7E, !result)
+ * @ensures controls: implies(ch < 0x20 || 0x7F <= ch && ch <= 0x9F, result)
+ * @ensures bidiMarks: implies(0x200E <= ch && ch <= 0x200F || 0x202A <= ch && ch <= 0x202E || 0x2066 <= ch && ch <= 0x2069 || ch === 0x061C, result)
+ * @ensures joiners: implies(ch === 0x200C || ch === 0x200D, !result)
+ * @ensures letters: implies(0xA0 <= ch && ch < 0x2000 && ch !== 0x061C || 0x3000 <= ch && ch < 0xFEFF, !result)
+ */
 function isInvalidChar(ch: int): boolean {
   if (ch >= 0x20 && ch < 0x7f) return false
   if (ch <= 0x9f) return true
@@ -112,15 +143,39 @@ function isInvalidChar(ch: int): boolean {
 type Transformed = { text: string, orig: Int32Array, skipped: Uint8Array, leftOut: Uint8Array | null, dropsBidiControl: boolean }
 
 // IsDiscardable, nsTextFrameUtils.cpp:32-49
+/**
+ * @requires 0 <= ch && ch <= 0xFFFF
+ * @ensures softHyphen: implies(ch === 0xAD, result)
+ * @ensures ascii: implies(ch < 0xAD, !result)
+ * @ensures eightBit: implies(is8bit, result === (ch === 0xAD))
+ * @ensures bidiMarks: implies(!is8bit && (ch === 0x200E || ch === 0x200F), result)
+ */
 export function isDiscardable(ch: int, is8bit: boolean): boolean {
   return ch === CH_SHY || (!is8bit && isBidiControl(ch))
 }
+/**
+ * @ensures result === (ch === 0x20 || ch === 0x09)
+ */
 const isSpaceOrTab = (ch: number) => ch === 0x20 || ch === 0x09
 // IsSpaceOrTabOrSegmentBreak, nsTextFrameUtils.cpp:51-57: a white-space run's white space, which a CR or FF isn't.
+/**
+ * @ensures result === (ch === 0x20 || ch === 0x09 || ch === 0x0A)
+ */
 export const isSpaceOrTabOrSegmentBreak = (ch: number) => ch === 0x20 || ch === 0x09 || ch === 0x0a
 
 // IsSpaceCombiningSequenceTail(const char16_t*, int32_t), nsTextFrameUtils.cpp:24-30, on code units.
+/**
+ * @requires 0 <= from
+ * @ensures atEnd: implies(from >= text.length, !result)
+ * @ensures ascii: implies(from < text.length && text.charCodeAt(from) < 0x300, !result)
+ * @ensures mark: implies(from < text.length && 0x300 <= text.charCodeAt(from) && text.charCodeAt(from) <= 0x36F, result)
+ */
 export function isSpaceCombiningSequenceTail(text: string, from: int): boolean {
+  /**
+   * @invariant from <= i
+   * @invariant implies(i > from, text.charCodeAt(from) >= 0x61C)
+   * @decreases text.length - i
+   */
   for (let i = from; i < text.length; i++) {
     const ch = text.charCodeAt(i)
     if (isClusterExtenderExcludingJoiners(ch)) return true
@@ -130,6 +185,10 @@ export function isSpaceCombiningSequenceTail(text: string, from: int): boolean {
 }
 
 // aLangIsJapaneseOrChinese, nsTextFrameUtils.cpp:273-285, which takes only `-` after the subtag.
+/**
+ * @ensures none: implies(language === null, !result)
+ * @ensures underscore: implies(result && language !== null && language.length > 2, language[2] === '-')
+ */
 export function isJapaneseOrChinese(language: string | null): boolean {
   const breakLanguage = getBreakLanguage(language)
   return (breakLanguage === 'ja' || breakLanguage === 'zh') && !language!.startsWith('_', 2)
@@ -305,6 +364,12 @@ function transformText(input: string, is8bit: boolean, preserveWhiteSpace: boole
 }
 
 // IsTrimmableSpace, nsTextFrame.cpp:921-942, in normal white space.
+/**
+ * @requires 0 <= pos && pos < source.length
+ * @ensures breaks: implies(source[pos] === '\t' || source[pos] === '\n' || source[pos] === '\r' || source[pos] === '\f', result)
+ * @ensures lastSpace: implies(source[pos] === ' ' && pos === source.length - 1, result)
+ * @ensures text: implies(source.charCodeAt(pos) > 0x20 && source.charCodeAt(pos) !== 0x1680, !result)
+ */
 function isTrimmableSpace(source: string, pos: int, is8bit: boolean): boolean {
   switch (source.charCodeAt(pos)) {
     case 0x20: case 0x1680: return is8bit || !isSpaceCombiningSequenceTail(source, pos + 1)
@@ -314,8 +379,18 @@ function isTrimmableSpace(source: string, pos: int, is8bit: boolean): boolean {
 }
 
 // HasCompressedLeadingWhitespace, nsTextFrame.cpp:2869-2887
+/**
+ * @requires skipped.length === source.length && source.length > 0
+ * @ensures preserved: implies(preserveWhiteSpace, !result)
+ * @ensures kept: implies(skipped[0] === 0, !result)
+ * @ensures leading: implies(!preserveWhiteSpace && skipped[0] === 1 && source[0] === '\n', result)
+ */
 function hasCompressedLeadingWhitespace(source: string, skipped: Uint8Array, is8bit: boolean, preserveWhiteSpace: boolean): boolean {
   if (preserveWhiteSpace || skipped[0] === 0) return false
+  /**
+   * @invariant 0 <= k && k <= source.length && implies(k > 0, source[0] !== '\n')
+   * @decreases source.length - k
+   */
   for (let k = 0; k < source.length && skipped[k] === 1; k++) if (isTrimmableSpace(source, k, is8bit)) return true
   return false
 }
@@ -395,6 +470,14 @@ const BREAK = 253, NO_MATCH = 254, KEEP = 255, INTERMEDIATE = 120
 // LanguageIteratorUtf16 (complex/language.rs:17-45, 78-102) reads single code units: Thai, Lao,
 // Burmese, Khmer, or 0 for Unknown, and Chinese and Japanese, for which the LSTM segmenter has no
 // model (complex/mod.rs:161-180).
+/**
+ * @requires 0 <= u && u <= 0xFFFF
+ * @ensures known: 0 <= result && result <= 4
+ * @ensures notComplex: implies(u < 0xE00 || u >= 0xAC00, result === 0)
+ * @ensures thaiAndLao: implies(result === 1 || result === 2, 0xE00 <= u && u <= 0xEFF)
+ * @ensures myanmar: implies(0x1000 <= u && u <= 0x109F, result === 3)
+ * @ensures khmer: implies(0x1780 <= u && u <= 0x17FF, result === 4)
+ */
 function getComplexLanguage(u: int): number {
   if (u >= 0xe01 && u <= 0xe7f) return 1
   if (u >= 0xe80 && u <= 0xeff) return 2
@@ -424,6 +507,12 @@ function segmentComplex(units: number[]): number[] {
 }
 
 // KeepAll pairs (line.rs:901-907).
+/**
+ * @requires 0 <= p && p < 68
+ * @ensures letters: implies(p === AL || p === ID || p === NU || p === CJ, result)
+ * @ensures hangul: implies(p === H2 || p === H3 || p === JL || p === JV || p === JT, result)
+ * @ensures controls: implies(p === BK || p === CR || p === LF || p === NL || p === SP || p === ZW || p === ZWJ || p === CM || p === SA, !result)
+ */
 function isKeepAllLetter(p: int): boolean {
   return p === AI || p === AL || p === ID || p === NU || p === HY || p === H2 || p === H3 || p === JL ||
     p === JV || p === JT || p === CJ
@@ -431,6 +520,13 @@ function isKeepAllLetter(p: int): boolean {
 
 // Utf16Indices::next (indices.rs:58-83): the code point at text[i], in a pair that ends before `end`,
 // or an unpaired surrogate as a code point of its own.
+/**
+ * @requires 0 <= i && i < end && end <= text.length
+ * @ensures range: 0 <= result && result <= 0x10FFFF
+ * @ensures single: implies(i + 1 === end, result === text.charCodeAt(i))
+ * @ensures pair: implies(result > 0xFFFF, i + 1 < end)
+ * @ensures unit: implies(result <= 0xFFFF, result === text.charCodeAt(i))
+ */
 function readCodePoint(text: string, i: int, end: int): int {
   const c = text.charCodeAt(i)
   if ((c & 0xfc00) === 0xd800 && i + 1 < end) {

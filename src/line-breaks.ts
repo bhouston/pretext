@@ -63,6 +63,10 @@ type BreakLanguage = 'root' | 'ja' | 'ko' | 'zh'
 
 // The primary language subtag, ASCII case-insensitively, up to `-`, `_` or the
 // end. No allocation: preparation calls this once per text.
+/**
+ * @ensures missing: implies(tag === null || tag.length < 2, result === 'root')
+ * @ensures longer: implies(tag !== null && tag.length > 2 && tag.charCodeAt(2) !== 0x2D && tag.charCodeAt(2) !== 0x5F, result === 'root')
+ */
 export function getBreakLanguage(tag: string | null): BreakLanguage {
   if (tag === null || tag.length < 2) return 'root'
   if (tag.length > 2 && tag.charCodeAt(2) !== 0x2D && tag.charCodeAt(2) !== 0x5F) return 'root'
@@ -226,6 +230,14 @@ export const HANGUL = 6
 let bmpProperties: Uint16Array | null = null
 const astralProperties = new Map<number, number>()
 
+/**
+ * @trusted
+ * @requires Number.isInteger(cp) && 0 <= cp && cp <= 0x10FFFF
+ * @requires Number.isInteger(property) && 0 <= property && property <= HANGUL
+ * @ensures diacritics: implies(property === MARK && 0x300 <= cp && cp <= 0x36F, result)
+ * @ensures joiners: implies(property === MARK && (cp === 0x200C || cp === 0x200D), !result)
+ * @ensures basicLatin: implies(property === MARK && cp < 0x300, !result)
+ */
 export function hasProperty(cp: number, property: number): boolean {
   const bmp = bmpProperties ??= new Uint16Array(0x10000)
   const has = 1 << (property * 2)
@@ -467,6 +479,9 @@ const CAN_BREAK = 1
 const UNKNOWN = 2
 
 // tbi.h:203-205
+/**
+ * @ensures result === (c === 0x20 || c === 0x09 || c === 0x0A)
+ */
 function isBlinkBreakableSpace(c: number): boolean {
   return c === SPACE || c === TAB || c === LF
 }
@@ -474,6 +489,16 @@ function isBlinkBreakableSpace(c: number): boolean {
 // Context::ShouldBreakFast, tbi.cc:216-260, with soft hyphens enabled (hyphens: manual).
 // The pair table is Chromium's generated kFastLineBreakTable for U+0021..U+00FF
 // (gen.cc:422-551).
+/**
+ * @requires pairs.length === 223 * 28
+ * @requires 0 <= lastLast && lastLast <= 0xFFFF && 0 <= last && last <= 0xFFFF && 0 <= ch && ch <= 0xFFFF
+ * @ensures answer: result === NO_BREAK || result === CAN_BREAK || result === UNKNOWN
+ * @ensures controls: implies(last <= 0x20 || ch <= 0x20, result === NO_BREAK)
+ * @ensures afterHyphen: implies(last === 0x2D && 0x30 <= ch && ch <= 0x39 && (0x41 <= lastLast && lastLast <= 0x5A || 0x61 <= lastLast && lastLast <= 0x7A || 0x30 <= lastLast && lastLast <= 0x39), result === CAN_BREAK)
+ * @ensures negativeNumber: implies(last === 0x2D && 0x30 <= ch && ch <= 0x39 && lastLast <= 0x20, result === NO_BREAK)
+ * @ensures aboveLatin: implies(last > 0xFF && ch > 0x20 || ch > 0xFF && last > 0x20, result === UNKNOWN)
+ * @ensures latin: implies(0x20 < last && last <= 0xFF && 0x20 < ch && ch <= 0xFF && last !== 0x2D, result !== UNKNOWN)
+ */
 function shouldBreakFast(pairs: Uint8Array, lastLast: int, last: int, ch: int): int {
   if (last < 0x21 || ch < 0x21) return NO_BREAK
   if (last === 0x2d) {
@@ -569,14 +594,26 @@ type WebKitLineRules = { readonly rules: BreakRules, readonly overrides: Categor
 const webkitLineRules = new Map<string, WebKitLineRules>()
 
 // BP.h:125-139 with NoBreakSpaceBehavior::Normal.
+/**
+ * @ensures separators: implies(c === 0x2028 || c === 0x2029, result)
+ * @ensures ascii: implies(c < 0x80, result === (c === 0x20 || c === 0x09 || c === 0x0A))
+ * @ensures others: implies(result && c >= 0x80, c === 0x2028 || c === 0x2029)
+ */
 function isWebKitBreakableSpace(c: number): boolean {
   return c === SPACE || c === LF || c === TAB || c === LINE_SEPARATOR || c === PARAGRAPH_SEPARATOR
 }
 
+/**
+ * @ensures result === (0x30 <= c && c <= 0x39)
+ */
 function isASCIIDigit(c: number): boolean {
   return c >= 0x30 && c <= 0x39
 }
 
+/**
+ * @requires Number.isInteger(c) && 0 <= c && c <= 0xFFFF
+ * @ensures result === (0x41 <= c && c <= 0x5A || 0x61 <= c && c <= 0x7A)
+ */
 function isASCIIAlpha(c: number): boolean {
   const lower = c | 0x20
   return lower >= 0x61 && lower <= 0x7a
@@ -584,6 +621,16 @@ function isASCIIAlpha(c: number): boolean {
 
 // BP.h:330-539. The 0x3000..0x303F switch reads only the low five bits, so it answers for
 // 0x3020..0x303F too.
+/**
+ * @requires 0 <= c && c <= 0xFFFF
+ * @ensures known: result > 0
+ * @ensures alphanumeric: implies(0x30 <= c && c <= 0x39 || 0x41 <= c && c <= 0x5A || 0x61 <= c && c <= 0x7A, result === AL)
+ * @ensures ideographs: implies(0x4E00 <= c && c <= 0x9FFF, result === ID)
+ * @ensures hangul: implies(0xAC00 <= c && c <= 0xD7A3, result === ID)
+ * @ensures marks: implies(0x300 <= c && c <= 0x36F, result === CM || result === GL)
+ * @ensures opening: implies(c === 0x28 || c === 0x5B || c === 0x7B, result === OP)
+ * @ensures closing: implies(c === 0x29 || c === 0x5D, result === CP) && implies(c === 0x7D, result === CL)
+ */
 function classify(c: int): int {
   switch (c >> 7) {
     case 0:
@@ -663,6 +710,10 @@ type Factory = {
   nextBoundary: Int32Array | null
 }
 
+/**
+ * @ensures noContext: result.priorLength === 0 && result.last === 0 && result.secondToLast === 0
+ * @ensures ownText: result.text === text
+ */
 function createFactory(text: string, line: WebKitLineRules): Factory {
   return { text, secondToLast: 0, last: 0, priorLength: 0, line, nextBoundary: null }
 }
@@ -757,7 +808,20 @@ function nextBreakablePosition(pairs: Uint8Array, f: Factory, startPosition: num
 
 // BP.h:258-274: keep-all breaks at spaces, before ZWSP and after U+3000, and with
 // punctuation breaks after any punctuation but the text's last character.
+/**
+ * @requires 0 <= startPosition && startPosition <= s.length
+ * @ensures inText: startPosition <= result && result <= s.length
+ * @ensures atSpace: implies(startPosition < s.length && s[startPosition] === ' ', result === startPosition)
+ * @ensures space: implies(startPosition < s.length && s[startPosition] === '\u3000', result === startPosition + 1)
+ * @ensures noSkip: implies(startPosition + 1 < s.length && s[startPosition + 1] === ' ', result <= startPosition + 1)
+ */
 function nextBreakableSpace(s: string, startPosition: int, punctuationBreaks: boolean): int {
+  /**
+   * @invariant startPosition <= i && i <= s.length
+   * @invariant implies(i > startPosition, s[startPosition] !== ' ' && s[startPosition] !== '\u3000')
+   * @invariant implies(i > startPosition + 1, s[startPosition + 1] !== ' ')
+   * @decreases s.length - i
+   */
   for (let i = startPosition; i < s.length; i++) {
     const c = s.charCodeAt(i)
     if (isWebKitBreakableSpace(c) || c === ZWSP) return i

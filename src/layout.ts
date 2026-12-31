@@ -200,6 +200,12 @@ function createLayoutLine(
   }
 }
 
+/**
+ * @requires !Number.isNaN(width)
+ * @ensures width: result.width >= 0 && (result.width === width || width < 0)
+ * @ensures start: Object.is(result.start.segmentIndex, startSegmentIndex) && Object.is(result.start.graphemeIndex, startGraphemeIndex)
+ * @ensures end: Object.is(result.end.segmentIndex, endSegmentIndex) && Object.is(result.end.graphemeIndex, endGraphemeIndex)
+ */
 function createLayoutLineRange(
   width: number,
   startSegmentIndex: number,

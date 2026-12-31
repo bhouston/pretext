@@ -634,6 +634,10 @@ const MAX_APP_UNITS = (1 << 30) - 1
 // whole app units are the float32 times 60, rounded half away from zero and clamped
 // (DefaultLengthToAppUnits, ServoStyleConstsInlines.h:584-595), and a spacing that
 // rounds to none keeps the text's ligatures (nsLayoutUtils.cpp:6896-6904).
+/**
+ * @ensures given: implies(!profile.letterSpacingInAppUnits && letterSpacing !== undefined, result === letterSpacing)
+ * @ensures none: implies(letterSpacing === undefined || letterSpacing === 0, result === 0)
+ */
 export function readLetterSpacing(letterSpacing: number | undefined, profile: EngineProfile): number {
   const value = letterSpacing ?? 0
   if (!Number.isFinite(value)) throw new RangeError(`letterSpacing must be a finite number of CSS px, not ${value}`)
@@ -644,8 +648,14 @@ export function readLetterSpacing(letterSpacing: number | undefined, profile: En
 
 // A zero per segment, where per-segment widths start, pushed in a loop: Array.from over
 // `{ length }` reads every index off the object and calls its map function for each.
+/**
+ * @requires Number.isInteger(count) && 0 <= count && count <= 0x7FFFFFFF
+ * @ensures result.length === count
+ * @ensures result.every((x) => x === 0)
+ */
 export function zeros(count: number): number[] {
   const out: number[] = []
+  /** @invariant 0 <= i && i <= count && out.length === i && out.every((x) => x === 0) */
   for (let i = 0; i < count; i++) out.push(0)
   return out
 }
@@ -746,12 +756,25 @@ export const noSpaceKerning: SpaceKerning = { after: 0, before: 0 }
 // punctuation after it (NextWordEndIndex, plain_text_node.cc:92-153, over
 // kIsCjkIdeographOrSymbolRanges, character_property_data.h:40-80, of which these are the
 // letters).
+/**
+ * @ensures ideographs: implies(0x4E00 <= code && code <= 0x9FFF || 0x3400 <= code && code <= 0x4DBF, result)
+ * @ensures kana: implies(code === 0x3042 || code === 0x30A2, result)
+ * @ensures hangul: implies(0xAC00 <= code && code <= 0xD7A3, !result)
+ * @ensures latin: implies(code < 0x3000, !result)
+ */
 function isCanvasWordLetter(code: number): boolean {
   return (code >= 0x3041 && code <= 0x3096) || (code >= 0x30a1 && code <= 0x30fa) ||
     (code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff)
 }
 
 // Whether a character takes no kerning with a space, and Canvas isn't asked.
+/**
+ * @requires Number.isInteger(code) && 0 <= code && code <= 0xFFFF
+ * @ensures letters: implies(code < 0x300, !result)
+ * @ensures marks: implies(0x300 <= code && code <= 0x36F, result)
+ * @ensures surrogates: implies(0xD800 <= code && code <= 0xDFFF, result)
+ * @ensures cjk: implies(0x4E00 <= code && code <= 0x9FFF || 0xAC00 <= code && code <= 0xD7A3, result)
+ */
 function takesNoSpaceKerning(code: number): boolean {
   // A combining mark or half of a surrogate pair is part of a longer cluster. Canvas shows no
   // kerning beside a letter it shapes as a word of its own.
@@ -853,6 +876,12 @@ interface Ink { readonly width: number, readonly actualBoundingBoxLeft: number, 
 
 // Whether two measurements of one string are of the same glyphs at the same places: as wide,
 // with the same ink edges, to float32 rounding (getKanaKerning has the bound).
+/**
+ * @requires Number.isFinite(a.width) && Number.isFinite(b.width)
+ * @requires Number.isFinite(a.actualBoundingBoxLeft) && Number.isFinite(a.actualBoundingBoxRight)
+ * @ensures same: implies(a.width >= 0 && a.width === b.width && a.actualBoundingBoxLeft === b.actualBoundingBoxLeft && a.actualBoundingBoxRight === b.actualBoundingBoxRight, result)
+ * @ensures negative: implies(a.width <= -1, !result)
+ */
 function sameInk(a: Ink, b: Ink): boolean {
   const bound = a.width / 0x400000
   return Math.abs(a.width - b.width) <= bound && Math.abs(a.actualBoundingBoxLeft - b.actualBoundingBoxLeft) <= bound &&
@@ -974,6 +1003,12 @@ export type LayoutEngine = 'blink' | 'webkit' | 'gecko'
 // beside Chromium's frozen AppleWebKit/537.36 token. WebKit froze 605.1.15, so
 // 537.36 names Blink only beside Chrome/ or Chromium/, which Samsung's TV web
 // views omit, and any other AppleWebKit/ version names WebKit.
+/**
+ * @ensures firefox: implies(userAgent.includes('Firefox/'), result === 'gecko')
+ * @ensures chrome: implies(userAgent.includes('AppleWebKit/537.36') && userAgent.includes('Chrome/') && !userAgent.includes('Firefox/'), result === 'blink')
+ * @ensures unknown: implies(!userAgent.includes('Firefox/') && !userAgent.includes('AppleWebKit/'), result === null)
+ * @ensures webkit: implies(result === 'webkit', userAgent.includes('AppleWebKit/') && !userAgent.includes('AppleWebKit/537.36'))
+ */
 export function getLayoutEngine(userAgent: string): LayoutEngine | null {
   if (userAgent.includes('Firefox/')) return 'gecko'
   if (userAgent.includes('AppleWebKit/537.36')) {
@@ -1310,6 +1345,9 @@ function isLigature(pair: string, measurement: FontMeasurement): boolean {
 }
 
 // Whether a segment's advances add up to its width, within the rounding of Canvas's widths.
+/**
+ * @ensures notNumbers: implies(Number.isNaN(width), !result)
+ */
 function addUpTo(advances: readonly number[], width: number): boolean {
   let sum = 0
   for (let i = 0; i < advances.length; i++) sum += advances[i]!

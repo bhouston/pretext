@@ -58,6 +58,12 @@ function countRenderedSpacingGraphemes(text: string, kind: SegmentKindCode, grap
   return kind === ZERO_WIDTH_BREAK ? 0 : findGraphemeEnds(graphemeTable, text, 0, text.length, null)
 }
 
+/**
+ * @requires Number.isInteger(graphemeCount) && graphemeCount >= 0 && Number.isFinite(width) && Number.isFinite(letterSpacing)
+ * @ensures none: implies(graphemeCount <= 1 || letterSpacing === 0, result === width)
+ * @ensures wider: implies(letterSpacing > 0, result >= width)
+ * @ensures narrower: implies(letterSpacing < 0, result <= width)
+ */
 function addInternalLetterSpacing(width: number, graphemeCount: number, letterSpacing: number): number {
   return graphemeCount > 1 ? width + (graphemeCount - 1) * letterSpacing : width
 }
@@ -99,6 +105,10 @@ function needsComplexTextPath(text: string): boolean {
 // has, or an explicit bidi control.
 const mixedDirectionRe = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u200F\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}\u202A-\u202E\u2066-\u2069]/u
 
+/**
+ * @requires Number.isInteger(kind) && 0 <= kind && kind <= KIND_BITS
+ * @ensures !result === (kind === TEXT || kind >= ZERO_WIDTH_BREAK && kind <= SOFT_HYPHEN || kind >= TAB)
+ */
 function isSpaceKind(kind: number): boolean {
   return kind === SPACE || kind === PRESERVED_SPACE
 }

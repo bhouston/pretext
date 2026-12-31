@@ -120,6 +120,10 @@ type InternalLineVisitor = (
   endGraphemeIndex: number,
 ) => void
 
+/**
+ * @requires Number.isInteger(kind) && 0 <= kind && kind <= KIND_BITS
+ * @ensures result === (kind === SPACE || kind === ZERO_WIDTH_BREAK || kind === SOFT_HYPHEN || kind === PRESERVED_SPACE || kind === TAB)
+ */
 function breaksAfterKind(kind: number): boolean {
   return (1 << kind & BREAK_AFTER_KINDS) !== 0
 }
@@ -128,6 +132,12 @@ function breaksAfterKind(kind: number): boolean {
 // cursor is the start of the segment after one. A soft hyphen that ends the text is
 // consumed with its line and chosen by no wrap, so the cursor at the text's end
 // paints none.
+/**
+ * @requires segmentCount <= segmentFlags.length
+ * @ensures inside: implies(endGraphemeIndex !== 0, !result)
+ * @ensures atTextEnd: implies(endSegmentIndex >= segmentCount || endSegmentIndex <= 0, !result)
+ * @ensures afterHyphen: implies(endGraphemeIndex === 0 && 0 < endSegmentIndex && endSegmentIndex < segmentCount, result === (segmentFlags[endSegmentIndex - 1] % 16 === SOFT_HYPHEN))
+ */
 export function isDiscretionaryLineEnd(
   segmentFlags: Uint8Array,
   segmentCount: int,
@@ -150,6 +160,12 @@ export function isDiscretionaryLineEnd(
 // tall, though nothing else is on it: where nothing follows it, where a hard break does, and
 // where the word after it doesn't fit beside it and goes down whole, as from any line that has a
 // break (walkPreparedComplexLines has where a line ends before one).
+/**
+ * @requires Number.isInteger(flags) && 0 <= flags && flags <= 255
+ * @ensures space: implies(flags % 16 === SPACE || flags % 16 === SOFT_HYPHEN, result)
+ * @ensures dropped: implies(flags >= DROPPED, result)
+ * @ensures content: implies(flags < DROPPED && flags % 16 !== SPACE && flags % 16 !== SOFT_HYPHEN, !result)
+ */
 function consumesAtLineStart(flags: number): boolean {
   const kind = flags & KIND_BITS
   return kind === SPACE || kind === SOFT_HYPHEN || (flags & DROPPED) !== 0
@@ -183,6 +199,12 @@ function getTabAdvance(position: number, tabStopAdvance: number, minimumAdvance:
 
 // The same in app units, with the least advance in halves of one, from where a negative position
 // can start too.
+/**
+ * @requires -1e9 <= position && position <= 1e9
+ * @requires 0 < stop && stop <= 1e6 && 0 <= halfMinimum && halfMinimum <= 1e6
+ * @ensures farEnough: 2 * result >= halfMinimum
+ * @ensures nearest: 2 * (result - stop) < halfMinimum
+ */
 function getAppUnitTabAdvance(position: int, stop: int, halfMinimum: int): int {
   return Math.ceil((2 * position + halfMinimum) / (2 * stop)) * stop - position
 }
@@ -202,6 +224,16 @@ export function getItemTabAdvance(prepared: PreparedLineData, items: ParagraphSe
   return getTabAdvance(lineWidth - endEdge, stopAdvance, minimumAdvance, appUnits) + prepared.widths[index]!
 }
 
+/**
+ * @requires segmentCount <= segmentFlags.length
+ * @requires openingEdges === null || openingEdges.length === segmentCount
+ * @requires 0 <= startSegmentIndex && startSegmentIndex <= endSegmentIndex && endSegmentIndex <= segmentCount
+ * @requires 0 <= startGraphemeIndex && 0 <= endGraphemeIndex && implies(endGraphemeIndex > 0, endSegmentIndex < segmentCount)
+ * @requires !Number.isNaN(letterSpacing)
+ * @ensures allOrNothing: result === 0 || result === letterSpacing
+ * @ensures insideSegment: implies(endGraphemeIndex > 0, result === (segmentFlags[endSegmentIndex] % 32 >= SPACED ? letterSpacing : 0))
+ * @ensures emptyLine: implies(endGraphemeIndex === 0 && startSegmentIndex === endSegmentIndex, result === 0)
+ */
 function getTerminalLetterSpacing(
   letterSpacing: number,
   segmentFlags: Uint8Array,
@@ -223,6 +255,10 @@ function getTerminalLetterSpacing(
   if (endSegmentIndex > startSegmentIndex && endSegmentIndex < segmentCount && (segmentFlags[endSegmentIndex]! & KIND_BITS) !== HARD_BREAK &&
     (1 << (segmentFlags[endSegmentIndex - 1]! & KIND_BITS) & hangingKinds) !== 0) return 0
 
+  /**
+   * @invariant startSegmentIndex - 1 <= i && i < endSegmentIndex
+   * @decreases i + 1
+   */
   for (let i = endSegmentIndex - 1; i >= startSegmentIndex; i--) {
     const flags = segmentFlags[i]!
     const kind = flags & KIND_BITS
@@ -245,6 +281,11 @@ function getTerminalLetterSpacing(
 // others whether it overflows, so the line APIs called once for a paragraph pass their width
 // through here and the loops stay written for numbers. The streams, called once for each
 // line, take their width as given (RESEARCH.md, Decisions Log, 2026-10-02).
+/**
+ * @ensures number: !Number.isNaN(result)
+ * @ensures same: implies(!Number.isNaN(maxWidth), result === maxWidth)
+ * @ensures unbounded: implies(Number.isNaN(maxWidth), result === Infinity)
+ */
 export function normalizeMaxWidth(maxWidth: number): number {
   return maxWidth <= Infinity ? maxWidth : Infinity
 }
@@ -269,9 +310,20 @@ export function normalizePreparedLineStart(
 }
 
 // The segment the next line starts at, from a segment's start: -1 when no line remains.
+/**
+ * @requires 0 <= start && start < segmentCount && segmentCount <= segmentFlags.length
+ * @ensures inText: result === -1 || start <= result && result < segmentCount
+ * @ensures renderable: implies(result >= 0, segmentFlags[result] < DROPPED && segmentFlags[result] % 16 !== SPACE && segmentFlags[result] % 16 !== SOFT_HYPHEN || segmentFlags[result] % 16 === HARD_BREAK)
+ * @ensures content: implies(segmentFlags[start] < DROPPED && segmentFlags[start] % 16 !== SPACE && segmentFlags[start] % 16 !== SOFT_HYPHEN && segmentFlags[start] % 16 !== HARD_BREAK, result === start)
+ */
 function findPreparedLineStart(segmentFlags: Uint8Array, segmentCount: int, start: int): int {
   let segmentIndex = start
   let atChunkStart = segmentIndex === 0 || (segmentFlags[segmentIndex - 1]! & KIND_BITS) === HARD_BREAK
+  /**
+   * @invariant start <= segmentIndex && segmentIndex < segmentCount
+   * @invariant implies(segmentFlags[start] < DROPPED && segmentFlags[start] % 16 !== SPACE && segmentFlags[start] % 16 !== SOFT_HYPHEN && segmentFlags[start] % 16 !== HARD_BREAK, segmentIndex === start)
+   * @decreases segmentCount - segmentIndex
+   */
   while (true) {
     const flags = segmentFlags[segmentIndex]!
     if ((flags & KIND_BITS) === HARD_BREAK) {
@@ -427,8 +479,21 @@ function countSteppedLines(prepared: PreparedLineData, maxWidth: number): number
 // spaces and tabs (nsLineBreaker.cpp:323, :586) and doesn't hang a tab, so where the white space
 // runs into a tab, Firefox moves all of it to the next line with the tab. The walker asks once
 // per run, so a long run costs one pass.
+/**
+ * @requires 0 <= start && start < segmentCount && segmentCount <= segmentFlags.length
+ * @requires hangingKinds === 1 << PRESERVED_SPACE || hangingKinds === (1 << PRESERVED_SPACE | 1 << TAB)
+ * @ensures lastSegment: implies(start + 1 === segmentCount, result)
+ * @ensures tabNext: implies(hangingKinds === 1 << PRESERVED_SPACE && start + 1 < segmentCount && segmentFlags[start + 1] % 16 === TAB, !result)
+ * @ensures tabsHang: implies(hangingKinds !== 1 << PRESERVED_SPACE, result)
+ * @ensures onlyTabs: implies(!result, segmentFlags.some((flags) => flags % 16 === TAB))
+ */
 function staysAfterObject(segmentFlags: Uint8Array, segmentCount: int, start: int, hangingKinds: int): boolean {
   let after = start + 1
+  /**
+   * @invariant start < after && after <= segmentCount
+   * @invariant implies(start + 1 < after, segmentFlags[start + 1]! % 16 === PRESERVED_SPACE || segmentFlags[start + 1]! % 16 === TAB && hangingKinds !== 1 << PRESERVED_SPACE)
+   * @decreases segmentCount - after
+   */
   while (after < segmentCount && (1 << (segmentFlags[after]! & KIND_BITS) & hangingKinds) !== 0) after++
   return after === segmentCount || (segmentFlags[after]! & KIND_BITS) !== TAB
 }
@@ -440,6 +505,14 @@ function staysAfterObject(segmentFlags: Uint8Array, segmentCount: int, start: in
 // by less than the overflow. Those are the soft hyphens the line passes, whose text the
 // engine shapes whole, and with `endKeepsJoin` the one the line ends at too
 // (EngineProfile, unfitHyphenRetreat).
+/**
+ * @requires discretionaryHyphenContexts === null || breakSegmentIndex <= discretionaryHyphenContexts.length
+ * @requires 0 <= lineStartSegmentIndex && 0 <= breakSegmentIndex && breakSegmentIndex <= segmentFlags.length
+ * @requires Number.isFinite(breakWidth) && Number.isFinite(fitLimit)
+ * @ensures fits: implies(breakWidth <= fitLimit, !result)
+ * @ensures atHyphen: implies(result, breakSegmentIndex > lineStartSegmentIndex && segmentFlags[breakSegmentIndex - 1] % 16 === SOFT_HYPHEN)
+ * @ensures noContexts: implies(discretionaryHyphenContexts === null && breakWidth > fitLimit && breakSegmentIndex > lineStartSegmentIndex && segmentFlags[breakSegmentIndex - 1] % 16 === SOFT_HYPHEN, result)
+ */
 function returnsFromUnfitHyphen(
   segmentFlags: Uint8Array,
   discretionaryHyphenContexts: number[] | null,
@@ -460,6 +533,11 @@ function returnsFromUnfitHyphen(
 
 // How many of the `count` preserved spaces that end the line move to the next one, so that the rest
 // fits: at least one, and all of them where giving one up gives no overflow back.
+/**
+ * @requires Number.isInteger(count) && count >= 1 && Number.isFinite(lineW) && Number.isFinite(fitLimit) && Number.isFinite(spaceAdvance)
+ * @ensures fits: implies(lineW <= fitLimit, result === 1)
+ * @ensures noAdvance: implies(lineW > fitLimit && spaceAdvance <= 0, result === count)
+ */
 function countUnfitSpaces(lineW: number, fitLimit: number, spaceAdvance: number, count: number): number {
   if (lineW <= fitLimit) return 1
   return spaceAdvance > 0 ? Math.min(count, Math.ceil((lineW - fitLimit) / spaceAdvance)) : count
@@ -1102,8 +1180,20 @@ function walkPreparedComplexLines(
 
 // The graphemes from `first` that fit after `lineW` one by one: the first that doesn't, and the
 // line's width before it.
+/**
+ * @requires 0 <= first && first <= fitAdvances.length
+ * @ensures inSegment: first <= result.next && result.next <= fitAdvances.length
+ * @ensures fits: implies(result.next > first, !(result.width > fitLimit))
+ * @ensures full: implies(result.next < fitAdvances.length, result.width + fitAdvances[result.next] > fitLimit)
+ * @ensures none: implies(result.next === first, Object.is(result.width, lineW))
+ */
 function takeFittingGraphemes(fitAdvances: number[], first: int, lineW: number, fitLimit: number): { next: int, width: number } {
   let width = lineW
+  /**
+   * @invariant first <= g && g <= fitAdvances.length
+   * @invariant implies(g > first, !(width > fitLimit))
+   * @invariant implies(g === first, Object.is(width, lineW))
+   */
   for (let g = first; g < fitAdvances.length; g++) {
     if (width + fitAdvances[g]! > fitLimit) return { next: g, width }
     width += fitAdvances[g]!

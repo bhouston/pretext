@@ -46,10 +46,20 @@ const closePunctuationRe = /\p{Pe}/uy
 // and closing mark and every quote is in these ranges.
 const maybeHanKerningRe = /[\u2018-\u301F\uFF08-\uFF60]/
 
+/**
+ * @ensures brackets: implies(0x3008 <= c && c <= 0x3011 || c === 0xFF08 || c === 0xFF09, result)
+ * @ensures quotes: implies(c === 0x2018 || c === 0x2019 || c === 0x201C || c === 0x201D, result)
+ * @ensures ideographs: implies(0x3400 <= c && c <= 0x9FFF || c < 0x2000, !result)
+ */
 function maybeHanKerns(c: number): boolean {
   return (c >= 0x2018 && c <= 0x301F) || (c >= 0xFF08 && c <= 0xFF60)
 }
 
+/**
+ * @ensures brackets: implies(text.includes('\u300C') || text.includes('\uFF09'), result)
+ * @ensures quotes: implies(text.includes('\u201C'), result)
+ * @ensures empty: implies(text === '', !result)
+ */
 export function textMayHanKern(text: string): boolean {
   return maybeHanKerningRe.test(text)
 }
@@ -111,6 +121,12 @@ function getTypeFromBounds(ctx: CanvasRenderingContext2D | OffscreenCanvasRender
 }
 
 // The type of a glyph whose ink goes from `left` to `right` in its advance.
+/**
+ * @requires Number.isFinite(advance) && Number.isFinite(left) && Number.isFinite(right)
+ * @requires 0 <= left && left <= right && right <= advance
+ * @ensures leftHalf: implies(right <= advance / 2, result === CLOSE)
+ * @ensures rightHalf: implies(left >= advance / 2 && right > advance / 2, result === OPEN)
+ */
 function getTypeFromInk(advance: number, left: number, right: number): number {
   const halfEm = advance / 2
   return right <= halfEm ? CLOSE : left >= halfEm ? OPEN : right - left <= halfEm && left >= halfEm / 2 ? MIDDLE : OTHER
@@ -167,6 +183,14 @@ function getCharType(data: HanKerningFontData, text: string, index: number): num
 
 // HanKerning::ShouldKern and ShouldKernLast (han_kerning.h:164-174): the halted character of
 // the pair (earlier, later), 1 for the later, -1 for the earlier, 0 for neither.
+/**
+ * @ensures oneSide: result === 0 || result === 1 || result === -1
+ * @ensures closeOpen: implies(earlier === CLOSE && later === OPEN, result === 1)
+ * @ensures sameMarks: implies(earlier === later, result === (earlier === OPEN ? 1 : earlier === CLOSE ? -1 : 0))
+ * @ensures openClose: implies(earlier === OPEN && later === CLOSE, result === 0)
+ * @ensures onlyMarks: implies(earlier === OTHER || later === OTHER, result === 0)
+ * @ensures haltsAMark: implies(result === 1, later === OPEN) && implies(result === -1, earlier === CLOSE)
+ */
 function haltedSide(earlier: number, later: number): number {
   if (later === OPEN && (earlier === OPEN || earlier === MIDDLE || earlier === CLOSE || earlier === OPEN_NARROW)) return 1
   if (earlier === CLOSE && (later === CLOSE || later === MIDDLE || later === CLOSE_NARROW)) return -1
@@ -177,6 +201,13 @@ function haltedSide(earlier: number, later: number): number {
 // HanKerning types. Canvas starts a word where exactly one of two such characters is a CJK
 // symbol (NextWordEndIndex, plain_text_node.cc:93-155): curly quotes, U+00B7, U+2027, U+FF1B
 // and the narrow brackets aren't.
+/**
+ * @requires Number.isInteger(c) && 0 <= c && c <= 0xFFFF
+ * @ensures kana: implies(0x3000 <= c && c <= 0x30FF, result)
+ * @ensures ideographs: implies(0x3400 <= c && c <= 0x9FFF, !result)
+ * @ensures fullwidth: implies(0xFF01 <= c && c <= 0xFF5E, result === (c !== 0xFF1B))
+ * @ensures latin: implies(c < 0x3000, !result)
+ */
 function isCanvasCjkSymbol(c: number): boolean {
   return (c >= 0x3000 && c <= 0x30FF) || (c >= 0xFE30 && c <= 0xFE6F) || (c >= 0xFF00 && c <= 0xFFEF && c !== 0xFF1B)
 }
