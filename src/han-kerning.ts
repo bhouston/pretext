@@ -107,9 +107,13 @@ function getTypeFromBounds(ctx: CanvasRenderingContext2D | OffscreenCanvasRender
     left = -metrics.actualBoundingBoxLeft
     right = metrics.actualBoundingBoxRight
   }
+  return { advance, type: getTypeFromInk(advance, left, right) }
+}
+
+// The type of a glyph whose ink goes from `left` to `right` in its advance.
+function getTypeFromInk(advance: number, left: number, right: number): number {
   const halfEm = advance / 2
-  const type = right <= halfEm ? CLOSE : left >= halfEm ? OPEN : right - left <= halfEm && left >= halfEm / 2 ? MIDDLE : OTHER
-  return { advance, type }
+  return right <= halfEm ? CLOSE : left >= halfEm ? OPEN : right - left <= halfEm && left >= halfEm / 2 ? MIDDLE : OTHER
 }
 
 function getTrim(data: HanKerningFontData, c: number, measurement: FontMeasurement): number {

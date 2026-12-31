@@ -848,9 +848,12 @@ function getWholeRunContext(measurement: FontMeasurement): CanvasRenderingContex
   return state.wholeRunContext
 }
 
+// What sameInk() reads of a TextMetrics.
+interface Ink { readonly width: number, readonly actualBoundingBoxLeft: number, readonly actualBoundingBoxRight: number }
+
 // Whether two measurements of one string are of the same glyphs at the same places: as wide,
 // with the same ink edges, to float32 rounding (getKanaKerning has the bound).
-function sameInk(a: TextMetrics, b: TextMetrics): boolean {
+function sameInk(a: Ink, b: Ink): boolean {
   const bound = a.width / 0x400000
   return Math.abs(a.width - b.width) <= bound && Math.abs(a.actualBoundingBoxLeft - b.actualBoundingBoxLeft) <= bound &&
     Math.abs(a.actualBoundingBoxRight - b.actualBoundingBoxRight) <= bound
@@ -1127,7 +1130,7 @@ const CANVAS_WIDTH_ROUNDING = 2 ** -20
 // 2^-17 of the width, which covers the float32 roundings of a word of 96 graphemes, each 2^-24
 // of the width at most, and is a tenth of the least kerning of a 2,048-unit font in a 100px word
 // at 16px (RESEARCH.md, Break Opportunities From Engine Data).
-const WORD_SUM_ROUNDING = 2 ** -17
+const WORD_SUM_ROUNDING = 1 / 131072 // 2^-17
 
 // How many glyphs of the emoji font draw a text: the emoji font gives every glyph one
 // advance, the probe's, so text it draws measures a whole number of them, and none

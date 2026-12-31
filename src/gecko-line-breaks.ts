@@ -29,6 +29,7 @@
 //   normal or keep-all under Strict line breaking, which line-break: auto selects
 //   (intl/lwbrk/LineBreaker.cpp:26-31).
 
+import type { int } from '@verifyscript/core'
 import {
   geckoLineBreakStatesPacked,
   geckoLineEotProperty,
@@ -56,8 +57,8 @@ import {
 
 const CH_SHY = 0x00ad
 
-const isSurrogatePair = (a: number, b: number) => (a & 0xfc00) === 0xd800 && (b & 0xfc00) === 0xdc00
-const combine = (a: number, b: number) => 0x10000 + ((a - 0xd800) << 10) + (b - 0xdc00)
+const isSurrogatePair = (a: int, b: int) => (a & 0xfc00) === 0xd800 && (b & 0xfc00) === 0xdc00
+const combine = (a: int, b: int) => 0x10000 + ((a - 0xd800) << 10) + (b - 0xdc00)
 
 // East_Asian_Width H (2), F (3) or W (5), and 0 for any other value, which the first East Asian
 // segment break test unpacks (isEastAsianSegmentBreak).
@@ -66,13 +67,13 @@ let eastAsianWidths: ClassTable | null = null
 // --- Character classes ---
 
 // nsUnicodeProperties.h:202-207, nsUnicodeProperties.cpp:130-138
-function isClusterExtender(cp: number): boolean {
+function isClusterExtender(cp: int): boolean {
   return cp >= 0x0300 && (hasProperty(cp, MARK) || cp === 0x200c || cp === 0x200d || (cp >= 0xff9e && cp <= 0xff9f) ||
     (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0xe0020 && cp <= 0xe007f))
 }
 
 // nsUnicodeProperties.h:211-214, nsUnicodeProperties.cpp:140-147
-function isClusterExtenderExcludingJoiners(cp: number): boolean {
+function isClusterExtenderExcludingJoiners(cp: int): boolean {
   return cp >= 0x0300 && (hasProperty(cp, MARK) || (cp >= 0xff9e && cp <= 0xff9f) || (cp >= 0x1f3fb && cp <= 0x1f3ff) ||
     (cp >= 0xe0020 && cp <= 0xe007f))
 }
@@ -95,7 +96,7 @@ function isEastAsianPunctuation(widths: ClassTable, cp: number): boolean {
 
 // gfxFontGroup::IsInvalidChar(char16_t), gfxTextRun.h:975-992. Below U+0100 it answers as
 // IsInvalidChar(uint8_t), gfxTextRun.h:971-973.
-function isInvalidChar(ch: number): boolean {
+function isInvalidChar(ch: int): boolean {
   if (ch >= 0x20 && ch < 0x7f) return false
   if (ch <= 0x9f) return true
   return ((ch & 0xff00) === 0x2000 && (ch === 0x200b || ch === 0x2028 || ch === 0x2029 || ch === 0x2060)) ||
@@ -111,7 +112,7 @@ function isInvalidChar(ch: number): boolean {
 type Transformed = { text: string, orig: Int32Array, skipped: Uint8Array, leftOut: Uint8Array | null, dropsBidiControl: boolean }
 
 // IsDiscardable, nsTextFrameUtils.cpp:32-49
-export function isDiscardable(ch: number, is8bit: boolean): boolean {
+export function isDiscardable(ch: int, is8bit: boolean): boolean {
   return ch === CH_SHY || (!is8bit && isBidiControl(ch))
 }
 const isSpaceOrTab = (ch: number) => ch === 0x20 || ch === 0x09
@@ -119,7 +120,7 @@ const isSpaceOrTab = (ch: number) => ch === 0x20 || ch === 0x09
 export const isSpaceOrTabOrSegmentBreak = (ch: number) => ch === 0x20 || ch === 0x09 || ch === 0x0a
 
 // IsSpaceCombiningSequenceTail(const char16_t*, int32_t), nsTextFrameUtils.cpp:24-30, on code units.
-export function isSpaceCombiningSequenceTail(text: string, from: number): boolean {
+export function isSpaceCombiningSequenceTail(text: string, from: int): boolean {
   for (let i = from; i < text.length; i++) {
     const ch = text.charCodeAt(i)
     if (isClusterExtenderExcludingJoiners(ch)) return true
@@ -131,7 +132,7 @@ export function isSpaceCombiningSequenceTail(text: string, from: number): boolea
 // aLangIsJapaneseOrChinese, nsTextFrameUtils.cpp:273-285, which takes only `-` after the subtag.
 export function isJapaneseOrChinese(language: string | null): boolean {
   const breakLanguage = getBreakLanguage(language)
-  return (breakLanguage === 'ja' || breakLanguage === 'zh') && language!.charCodeAt(2) !== 0x5f
+  return (breakLanguage === 'ja' || breakLanguage === 'zh') && !language!.startsWith('_', 2)
 }
 
 // Gecko's East Asian test for the white-space run [start, end) (TransformWhiteSpaces,
@@ -304,7 +305,7 @@ function transformText(input: string, is8bit: boolean, preserveWhiteSpace: boole
 }
 
 // IsTrimmableSpace, nsTextFrame.cpp:921-942, in normal white space.
-function isTrimmableSpace(source: string, pos: number, is8bit: boolean): boolean {
+function isTrimmableSpace(source: string, pos: int, is8bit: boolean): boolean {
   switch (source.charCodeAt(pos)) {
     case 0x20: case 0x1680: return is8bit || !isSpaceCombiningSequenceTail(source, pos + 1)
     case 0x0a: case 0x09: case 0x0d: case 0x0c: return true
@@ -394,7 +395,7 @@ const BREAK = 253, NO_MATCH = 254, KEEP = 255, INTERMEDIATE = 120
 // LanguageIteratorUtf16 (complex/language.rs:17-45, 78-102) reads single code units: Thai, Lao,
 // Burmese, Khmer, or 0 for Unknown, and Chinese and Japanese, for which the LSTM segmenter has no
 // model (complex/mod.rs:161-180).
-function getComplexLanguage(u: number): number {
+function getComplexLanguage(u: int): number {
   if (u >= 0xe01 && u <= 0xe7f) return 1
   if (u >= 0xe80 && u <= 0xeff) return 2
   if ((u >= 0x1000 && u <= 0x109f) || (u >= 0xa9e0 && u <= 0xa9ff) || (u >= 0xaa60 && u <= 0xaa7f)) return 3
@@ -423,14 +424,14 @@ function segmentComplex(units: number[]): number[] {
 }
 
 // KeepAll pairs (line.rs:901-907).
-function isKeepAllLetter(p: number): boolean {
+function isKeepAllLetter(p: int): boolean {
   return p === AI || p === AL || p === ID || p === NU || p === HY || p === H2 || p === H3 || p === JL ||
     p === JV || p === JT || p === CJ
 }
 
 // Utf16Indices::next (indices.rs:58-83): the code point at text[i], in a pair that ends before `end`,
 // or an unpaired surrogate as a code point of its own.
-function readCodePoint(text: string, i: number, end: number): number {
+function readCodePoint(text: string, i: int, end: int): int {
   const c = text.charCodeAt(i)
   if ((c & 0xfc00) === 0xd800 && i + 1 < end) {
     const next = text.charCodeAt(i + 1)

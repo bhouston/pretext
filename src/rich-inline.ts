@@ -1,3 +1,4 @@
+import type { int } from '@verifyscript/core'
 import type { LayoutCursor, WordBreakMode } from './layout.js'
 import {
   alignToSource,
@@ -662,7 +663,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
     plainWidths: data.letterSpacing === 0 && itemEndHalts === null && !(preserve && source.includes('\t')),
     sourceStarts, sourceEnds, sourceUnits, text: '',
   } as InternalPreparedRichInline
-  return mayNarrow && onlyItem < 0 && narrowsLine(data, itemSegments) ? flow : findWholeLine(flow)
+  return mayNarrow && onlyItem < 0 && narrowsLine(data.widths, data.segmentFlags, data.letterSpacing, itemSegments) ? flow : findWholeLine(flow)
 }
 
 // Per segment, the room a line that ends at the break before it leaves for a hyphen, where the line
@@ -688,9 +689,9 @@ function getHyphenRooms(hyphenWidths: number[], itemSegments: number[], segmentI
 
 // A soft hyphen, as a segment of any kind: Gecko drops soft hyphens from a text frame's text
 // (IsDiscardable, nsTextFrameUtils.cpp:32-49).
-function isSoftHyphenSegment(data: PreparedSegments, i: number): boolean {
-  const kind = data.segmentFlags[i]! & KIND_BITS
-  return kind === SOFT_HYPHEN || ((kind === ZERO_WIDTH_BREAK || kind === ZERO_WIDTH_GLUE) && data.segments[i]!.charCodeAt(0) === 0x00AD)
+function isSoftHyphenSegment(flags: int, text: string): boolean {
+  const kind = flags & KIND_BITS
+  return kind === SOFT_HYPHEN || ((kind === ZERO_WIDTH_BREAK || kind === ZERO_WIDTH_GLUE) && text.charCodeAt(0) === 0x00AD)
 }
 
 // What a line reads of the text around each object of width 0 where the engine places one though
@@ -738,7 +739,7 @@ function setEmptyObjectFacts(
   source: string,
   starts: number[],
 ): void {
-  const { segmentFlags, widths, letterSpacing } = data
+  const { segments, segmentFlags, widths, letterSpacing } = data
   const count = segmentFlags.length
   const spaces = zeros(count)
   const returns = new Uint8Array(count)
@@ -766,7 +767,7 @@ function setEmptyObjectFacts(
         continue
       }
       let before = first - 1
-      while (before >= 0 && isSoftHyphenSegment(data, before)) before--
+      while (before >= 0 && isSoftHyphenSegment(segmentFlags[before]!, segments[before]!)) before--
       const beforeKind = before < 0 ? TEXT : segmentFlags[before]! & KIND_BITS
       let space = -1
       if (beforeKind === SPACE) space = segmentItems[before] === segmentItems[first - 1] ? widths[before]! + ((segmentFlags[before]! & SPACED) !== 0 ? letterSpacing : 0) : 0
@@ -781,7 +782,7 @@ function setEmptyObjectFacts(
     let holdsSpace = false
     let establishesLine = false
     for (let i = first; i < end; i++) {
-      if (isSoftHyphenSegment(data, i)) continue
+      if (isSoftHyphenSegment(segmentFlags[i]!, segments[i]!)) continue
       softHyphens = false
       if ((segmentFlags[i]! & KIND_BITS) === SPACE) holdsSpace = true
       else establishesLine = true
@@ -789,7 +790,7 @@ function setEmptyObjectFacts(
     if (softHyphens) continue
     if ((item.extraWidth ?? 0) > 0 || (holdsSpace && !establishesLine)) keeps = false
     else if (kind === SPACE) keeps = true
-    else keeps = (kind === ZERO_WIDTH_BREAK && !isSoftHyphenSegment(data, first)) || kind === HARD_BREAK || kind === PRESERVED_SPACE
+    else keeps = (kind === ZERO_WIDTH_BREAK && !isSoftHyphenSegment(segmentFlags[first]!, segments[first]!)) || kind === HARD_BREAK || kind === PRESERVED_SPACE
   }
   segmentData.emptyObjectSpaces = spaces
   segmentData.emptyObjectReturns = returns
@@ -826,8 +827,7 @@ function findWholeLine(flow: InternalPreparedRichInline): InternalPreparedRichIn
 
 // Whether an item of the paragraph takes less than no room on a line: its segments' widths, with
 // the letter spacing after each one that takes it, add up to less than 0.
-function narrowsLine(data: PreparedSegments, itemSegments: number[]): boolean {
-  const { widths, segmentFlags, letterSpacing } = data
+function narrowsLine(widths: number[], segmentFlags: Uint8Array, letterSpacing: number, itemSegments: int[]): boolean {
   for (let index = 0; index + 1 < itemSegments.length; index++) {
     let width = 0
     for (let i = itemSegments[index]!; i < itemSegments[index + 1]!; i++) width += widths[i]! + ((segmentFlags[i]! & SPACED) !== 0 ? letterSpacing : 0)
@@ -842,8 +842,8 @@ function narrowsLine(data: PreparedSegments, itemSegments: number[]): boolean {
 // fitted against a width under 0 as given, such a paragraph would be one line down to its own
 // width and walked under it, where the walkers can end a line that the whole fit takes
 // (findWholeLine; RESEARCH.md, Decisions Log, 2026-10-09, rich inline's width).
-function fitsWhole(flow: InternalPreparedRichInline, maxWidth: number): boolean {
-  return flow.wholeWidth !== null && flow.wholeWidth <= maxWidth + getEngineProfile().lineFitEpsilon
+function fitsWhole(wholeWidth: number | null, maxWidth: number, lineFitEpsilon: number): boolean {
+  return wholeWidth !== null && wholeWidth <= maxWidth + lineFitEpsilon
 }
 
 // `count` zeros, where a paragraph's list of numbers starts: a copy of one list of zeros, which
@@ -876,7 +876,7 @@ function zeroList(count: number): number[] {
 // space (nextWrapOpportunity, InlineFormattingUtils.cpp:470-475, 530-538), so it fits the end
 // edge too of an item of white space that ends there. Gecko fits a frame's whole width, its
 // cloned end edge too (CanPlaceFrame, nsLineLayout.cpp:1217-1270).
-function getOpeningFit(flags: number[], from: number, to: number, extraWidth: number, afterTextSpaces: boolean, profile: EngineProfile): number {
+function getOpeningFit(flags: int[], from: int, to: int, extraWidth: number, afterTextSpaces: boolean, profile: EngineProfile): number {
   const fit = profile.paddedOpeningFit
   const firstKind = flags[from]! & KIND_BITS
   const opensWithWhiteSpace = firstKind === PRESERVED_SPACE || (firstKind === TAB && profile.hangTabs)
@@ -1102,9 +1102,8 @@ function createLine(
 }
 
 // The paragraph's segment a cursor names, or the segment count for one past the last item.
-function getSegmentIndex(flow: InternalPreparedRichInline, cursor: RichInlineCursor): number {
-  const { itemSegments } = flow
-  return cursor.itemIndex < itemSegments.length ? itemSegments[cursor.itemIndex]! + cursor.segmentIndex : flow.data.widths.length
+function getSegmentIndex(itemSegments: number[], segmentCount: number, itemIndex: int, segmentIndex: number): number {
+  return itemIndex < itemSegments.length ? itemSegments[itemIndex]! + segmentIndex : segmentCount
 }
 
 export function layoutNextRichInlineLineRange(
@@ -1114,10 +1113,10 @@ export function layoutNextRichInlineLineRange(
 ): RichInlineLineRange | null {
   const flow = getInternalPreparedRichInline(prepared)
   const safeWidth = Math.max(0, maxWidth)
-  if (start.itemIndex === 0 && start.segmentIndex === 0 && start.graphemeIndex === 0 && fitsWhole(flow, safeWidth)) {
+  if (start.itemIndex === 0 && start.segmentIndex === 0 && start.graphemeIndex === 0 && fitsWhole(flow.wholeWidth, safeWidth, getEngineProfile().lineFitEpsilon)) {
     return flow.onlyItem >= 0 ? createOnlyItemLine(flow, flow.wholeWidth!, flow.wholeStart, 0, flow.wholeEnd, 0) : createLine(flow, flow.wholeWidth!, flow.wholeStart, 0, flow.wholeEnd, 0)
   }
-  const lineEnd: LayoutCursor = { segmentIndex: getSegmentIndex(flow, start), graphemeIndex: start.graphemeIndex }
+  const lineEnd: LayoutCursor = { segmentIndex: getSegmentIndex(flow.itemSegments, flow.data.widths.length, start.itemIndex, start.segmentIndex), graphemeIndex: start.graphemeIndex }
   if (!normalizePreparedLineStart(flow.data, lineEnd)) return null
   const startSegmentIndex = lineEnd.segmentIndex
   const startGraphemeIndex = lineEnd.graphemeIndex
@@ -1131,7 +1130,7 @@ export function layoutNextRichInlineLineRange(
 // at `itemStart`, from the offset in the paragraph's text each unit comes from, where they aren't
 // one stretch of it: Gecko removes a line feed between two ideographs, and white space after a bidi
 // control that follows white space. Else null.
-function getSourceUnits(offsets: Int32Array, from: number, to: number, itemStart: number): number[] | null {
+function getSourceUnits(offsets: Int32Array, from: int, to: int, itemStart: int): number[] | null {
   if (to <= from || offsets[to - 1]! - offsets[from]! === to - 1 - from) return null
   const units: number[] = []
   for (let unit = from; unit < to; unit++) units.push(offsets[unit]! - itemStart)
@@ -1197,7 +1196,7 @@ export function materializeRichInlineLineRange(
   const { data, itemSegments } = flow
   let { sourceStarts, sourceEnds, sourceUnits } = flow
   if (sourceStarts === null) ({ sourceStarts, sourceEnds, sourceUnits } = textSources.get(flow) ?? findSegmentSources(flow))
-  const lineEndSegmentIndex = getSegmentIndex(flow, line.end)
+  const lineEndSegmentIndex = getSegmentIndex(flow.itemSegments, flow.data.widths.length, line.end.itemIndex, line.end.segmentIndex)
   const fragments: InternalRichInlineFragment[] = []
 
   for (let i = 0; i < line.fragments.length; i++) {
@@ -1245,7 +1244,7 @@ export function walkRichInlineLineRanges(
 ): number {
   const flow = getInternalPreparedRichInline(prepared)
   const safeWidth = Math.max(0, normalizeMaxWidth(maxWidth))
-  if (fitsWhole(flow, safeWidth)) {
+  if (fitsWhole(flow.wholeWidth, safeWidth, getEngineProfile().lineFitEpsilon)) {
     onLine(flow.onlyItem >= 0 ? createOnlyItemLine(flow, flow.wholeWidth!, flow.wholeStart, 0, flow.wholeEnd, 0) : createLine(flow, flow.wholeWidth!, flow.wholeStart, 0, flow.wholeEnd, 0))
     return 1
   }
@@ -1261,7 +1260,7 @@ export function measureRichInlineStats(
 ): RichInlineStats {
   const flow = getInternalPreparedRichInline(prepared)
   const safeWidth = Math.max(0, normalizeMaxWidth(maxWidth))
-  if (fitsWhole(flow, safeWidth)) return { lineCount: 1, maxLineWidth: Math.max(0, flow.wholeWidth!) }
+  if (fitsWhole(flow.wholeWidth, safeWidth, getEngineProfile().lineFitEpsilon)) return { lineCount: 1, maxLineWidth: Math.max(0, flow.wholeWidth!) }
   const stats = { lineCount: 0, maxLineWidth: 0 }
   walkPreparedLinesRaw(flow.data, safeWidth, undefined, stats)
   return stats

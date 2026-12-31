@@ -1,3 +1,4 @@
+import type { int } from '@verifyscript/core'
 import { getGeckoLineBreaks, isDiscardable, isEastAsianSegmentBreak, isJapaneseOrChinese, isSpaceCombiningSequenceTail, isSpaceOrTabOrSegmentBreak } from './gecko-line-breaks.js'
 import { isBidiControl, type GraphemeTable } from './graphemes.js'
 import { BREAK, CLUSTER_START, FORCED_BREAK, ITEM_START, SOFT_HYPHEN_BREAK, getBlinkLineBreaks, getWebKitBreakBetweenItems, getWebKitLineBreaks } from './line-breaks.js'
@@ -38,6 +39,8 @@ export const HARD_BREAK = 8
 // with no break before it where the text has none there. No analysis makes one.
 export const OBJECT = 9
 export const KIND_BITS = 0x0F
+// The kinds a line can end after.
+export const BREAK_AFTER_KINDS = 1 << SPACE | 1 << ZERO_WIDTH_BREAK | 1 << SOFT_HYPHEN | 1 << PRESERVED_SPACE | 1 << TAB
 // The segment takes letter spacing after its graphemes. Set by measurement.
 export const SPACED = 0x10
 // The engine's scan gives no break before the segment, so no line ends there.
@@ -164,12 +167,12 @@ export function removeSkippableSegmentBreaks(text: string, profile: AnalysisProf
 // run reads through the bidi controls in it and after it (TransformText, nsTextFrameUtils.cpp:
 // 319-345), so there it is the first white space after the last character that is neither, and
 // the controls stay.
-function getTrailingCollapsibleStart(text: string, from: number, profile: AnalysisProfile): number {
+function getTrailingCollapsibleStart(text: string, from: int, scan: AnalysisProfile['lineBreakScan']): int {
   let start = text.length
   for (let i = text.length - 1; i >= from; i--) {
     const code = text.charCodeAt(i)
     if (isCollapsibleSpaceCode(code)) start = i
-    else if (!(profile.lineBreakScan === 'gecko' && isBidiControl(code))) break
+    else if (!(scan === 'gecko' && isBidiControl(code))) break
   }
   return start
 }
@@ -183,10 +186,10 @@ function collapseWhitespaceNormal(text: string): string {
   if (!needsWhitespaceNormalizationRe.test(text)) return text
 
   let normalized = text.replace(collapsibleWhitespaceRunRe, ' ')
-  if (normalized.charCodeAt(0) === 0x20) {
+  if (normalized.startsWith(' ')) {
     normalized = normalized.slice(1)
   }
-  if (normalized.length > 0 && normalized.charCodeAt(normalized.length - 1) === 0x20) {
+  if (normalized.endsWith(' ')) {
     normalized = normalized.slice(0, -1)
   }
   return normalized
@@ -277,13 +280,13 @@ function mapSourceLineBreaks(source: string, normalizedLength: number, sourceBre
 // without a hyphen, and Firefox, which drops soft hyphens from its text runs, has nothing there
 // (DROPPED). One with only soft hyphens before it on its chunk stays a soft hyphen: no line ends
 // at a chunk's start, and a line's start leaves either out.
-function classifySegmentUnit(normalized: string, breaks: Uint8Array, i: number, code: number, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan']): SegmentKindCode {
+function classifySegmentUnit(normalized: string, breaks: Uint8Array, i: int, code: number, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan']): SegmentKindCode {
   if ((code === 0x2028 || code === 0x2029) && (breaks[i + 1]! & FORCED_BREAK) !== 0) return HARD_BREAK
   if (code === 0x00AD && (breaks[i + 1]! & SOFT_HYPHEN_BREAK) !== 0 && followsChunkContent(normalized, i)) return ZERO_WIDTH_BREAK
   return classifySegmentBreakCode(code, whiteSpace, scan)
 }
 
-function followsChunkContent(normalized: string, i: number): boolean {
+function followsChunkContent(normalized: string, i: int): boolean {
   let j = i - 1
   while (j >= 0 && normalized.charCodeAt(j) === 0x00AD) j--
   return j >= 0 && normalized.charCodeAt(j) !== 0x0A
@@ -531,7 +534,7 @@ export function analyzeText(
       // space's, which draws no hyphen (SOFT_HYPHEN_BREAK): Gecko hyphenates only at a soft hyphen
       // that ends what its text run left out (GetHyphenationBreaks, nsTextFrame.cpp:4436-4443).
       const leftOut = gecko.leftOut
-      const trailing = !preserve && (dropsBidiControl || leftOut !== null) ? getTrailingCollapsibleStart(source, 0, profile) : source.length
+      const trailing = !preserve && (dropsBidiControl || leftOut !== null) ? getTrailingCollapsibleStart(source, 0, profile.lineBreakScan) : source.length
       if (leftOut !== null || trailing < source.length) {
         // A run that goes on into that trailing white space and keeps its one white space there, as
         // a segment break after a soft hyphen, keeps its first white space instead: the text before

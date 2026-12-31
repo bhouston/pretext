@@ -32,6 +32,7 @@
 //   locale for the user's first Chinese language (FontDescription.cpp:74-83, 107-113).
 //   Pretext resolves no bidi levels here and takes preparation's language as it is.
 
+import type { int } from '@verifyscript/core'
 import {
   appleQuoteRemaps,
   blinkLinePairsPacked,
@@ -473,7 +474,7 @@ function isBlinkBreakableSpace(c: number): boolean {
 // Context::ShouldBreakFast, tbi.cc:216-260, with soft hyphens enabled (hyphens: manual).
 // The pair table is Chromium's generated kFastLineBreakTable for U+0021..U+00FF
 // (gen.cc:422-551).
-function shouldBreakFast(pairs: Uint8Array, lastLast: number, last: number, ch: number): number {
+function shouldBreakFast(pairs: Uint8Array, lastLast: int, last: int, ch: int): int {
   if (last < 0x21 || ch < 0x21) return NO_BREAK
   if (last === 0x2d) {
     if (ch <= 0x7f) {
@@ -583,7 +584,7 @@ function isASCIIAlpha(c: number): boolean {
 
 // BP.h:330-539. The 0x3000..0x303F switch reads only the low five bits, so it answers for
 // 0x3020..0x303F too.
-function classify(c: number): number {
+function classify(c: int): int {
   switch (c >> 7) {
     case 0:
       switch (c >> 4) {
@@ -756,7 +757,7 @@ function nextBreakablePosition(pairs: Uint8Array, f: Factory, startPosition: num
 
 // BP.h:258-274: keep-all breaks at spaces, before ZWSP and after U+3000, and with
 // punctuation breaks after any punctuation but the text's last character.
-function nextBreakableSpace(s: string, startPosition: number, punctuationBreaks: boolean): number {
+function nextBreakableSpace(s: string, startPosition: int, punctuationBreaks: boolean): int {
   for (let i = startPosition; i < s.length; i++) {
     const c = s.charCodeAt(i)
     if (isWebKitBreakableSpace(c) || c === ZWSP) return i

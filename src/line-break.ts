@@ -1,4 +1,5 @@
 import {
+  BREAK_AFTER_KINDS,
   CONTROL,
   DROPPED,
   HARD_BREAK,
@@ -15,10 +16,9 @@ import {
   ZERO_WIDTH_BREAK,
   ZERO_WIDTH_GLUE,
 } from './analysis.js'
+import type { int } from '@verifyscript/core'
 import type { LayoutCursor, LineStats } from './layout.js'
 import { getEngineProfile } from './measurement.js'
-
-const BREAK_AFTER_KINDS = 1 << SPACE | 1 << ZERO_WIDTH_BREAK | 1 << SOFT_HYPHEN | 1 << PRESERVED_SPACE | 1 << TAB
 
 // The prepared handle's line-break data: parallel arrays per segment.
 export type PreparedLineBreakData = {
@@ -62,7 +62,7 @@ export type PreparedLineBreakData = {
 // What the line walkers lay out: a text's handle, or the handle of a rich-inline paragraph that
 // isn't one text's handle (src/rich-inline.ts), which also holds what its segments have of their
 // own. A text's handle has no `items`, so its type, PreparedLineBreakData, doesn't name it.
-export type PreparedLineData = PreparedLineBreakData & { items?: ParagraphSegmentData }
+export interface PreparedLineData extends PreparedLineBreakData { items?: ParagraphSegmentData }
 
 // What a rich-inline paragraph's items give its segments, per segment, each list null where no
 // segment has a value of its own:
@@ -130,9 +130,9 @@ function breaksAfterKind(kind: number): boolean {
 // paints none.
 export function isDiscretionaryLineEnd(
   segmentFlags: Uint8Array,
-  segmentCount: number,
-  endSegmentIndex: number,
-  endGraphemeIndex: number,
+  segmentCount: int,
+  endSegmentIndex: int,
+  endGraphemeIndex: int,
 ): boolean {
   return endGraphemeIndex === 0 && endSegmentIndex > 0 && endSegmentIndex < segmentCount &&
     (segmentFlags[endSegmentIndex - 1]! & KIND_BITS) === SOFT_HYPHEN
@@ -168,8 +168,7 @@ function getTabAdvance(position: number, tabStopAdvance: number, minimumAdvance:
   if (appUnits) {
     const stop = Math.round(tabStopAdvance * 60)
     if (stop <= 0) return 0
-    const x = Math.round(position * 60)
-    return (Math.ceil((x + Math.round(minimumAdvance * 120) / 2) / stop) * stop - x) / 60
+    return getAppUnitTabAdvance(Math.round(position * 60), stop, Math.round(minimumAdvance * 120)) / 60
   }
   if (tabStopAdvance <= 0) return 0
 
@@ -180,6 +179,12 @@ function getTabAdvance(position: number, tabStopAdvance: number, minimumAdvance:
   const pastStop = position - Math.floor(position / tabStopAdvance) * tabStopAdvance
   const advance = tabStopAdvance - pastStop
   return advance < minimumAdvance ? advance + tabStopAdvance : advance
+}
+
+// The same in app units, with the least advance in halves of one, from where a negative position
+// can start too.
+function getAppUnitTabAdvance(position: int, stop: int, halfMinimum: int): int {
+  return Math.ceil((2 * position + halfMinimum) / (2 * stop)) * stop - position
 }
 
 // The advance of tab segment `index` of a rich-inline paragraph, which the line reaches at
@@ -198,20 +203,20 @@ export function getItemTabAdvance(prepared: PreparedLineData, items: ParagraphSe
 }
 
 function getTerminalLetterSpacing(
-  prepared: PreparedLineData,
+  letterSpacing: number,
+  segmentFlags: Uint8Array,
+  segmentCount: int,
   openingEdges: number[] | null,
-  hangingKinds: number,
-  startSegmentIndex: number,
-  startGraphemeIndex: number,
-  endSegmentIndex: number,
-  endGraphemeIndex: number,
+  hangingKinds: int,
+  startSegmentIndex: int,
+  startGraphemeIndex: int,
+  endSegmentIndex: int,
+  endGraphemeIndex: int,
 ): number {
-  const { letterSpacing, segmentFlags } = prepared
   if (letterSpacing === 0) return 0
 
   if (endGraphemeIndex > 0) return (segmentFlags[endSegmentIndex]! & SPACED) !== 0 ? letterSpacing : 0
 
-  const segmentCount = prepared.widths.length
   if (isDiscretionaryLineEnd(segmentFlags, segmentCount, endSegmentIndex, endGraphemeIndex)) return 0
   // A run of preserved spaces and tabs that hangs where the line wraps already
   // charged the gap after the glyph before it. Gecko doesn't hang tabs.
@@ -254,31 +259,31 @@ export function normalizePreparedLineStart(
   prepared: PreparedLineData,
   cursor: LayoutCursor,
 ): boolean {
-  const { segmentFlags } = prepared
-  const segmentCount = prepared.widths.length
-  let segmentIndex = cursor.segmentIndex
-  if (segmentIndex >= segmentCount) return false
+  if (cursor.segmentIndex >= prepared.widths.length) return false
   if (cursor.graphemeIndex > 0) return true
+  const segmentIndex = findPreparedLineStart(prepared.segmentFlags, prepared.widths.length, cursor.segmentIndex)
+  if (segmentIndex < 0) return false
+  cursor.segmentIndex = segmentIndex
+  cursor.graphemeIndex = 0
+  return true
+}
 
+// The segment the next line starts at, from a segment's start: -1 when no line remains.
+function findPreparedLineStart(segmentFlags: Uint8Array, segmentCount: int, start: int): int {
+  let segmentIndex = start
   let atChunkStart = segmentIndex === 0 || (segmentFlags[segmentIndex - 1]! & KIND_BITS) === HARD_BREAK
   while (true) {
     const flags = segmentFlags[segmentIndex]!
     if ((flags & KIND_BITS) === HARD_BREAK) {
-      if (atChunkStart) {
-        cursor.segmentIndex = segmentIndex
-        cursor.graphemeIndex = 0
-        return true
-      }
-      if (++segmentIndex >= segmentCount) return false
-      cursor.segmentIndex = segmentIndex
-      cursor.graphemeIndex = 0
+      if (atChunkStart) return segmentIndex
+      segmentIndex++
+      if (segmentIndex >= segmentCount) return -1
       atChunkStart = true
     } else if (consumesAtLineStart(flags)) {
-      if (++segmentIndex >= segmentCount) return false
+      segmentIndex++
+      if (segmentIndex >= segmentCount) return -1
     } else {
-      cursor.segmentIndex = segmentIndex
-      cursor.graphemeIndex = 0
-      return true
+      return segmentIndex
     }
   }
 }
@@ -422,7 +427,7 @@ function countSteppedLines(prepared: PreparedLineData, maxWidth: number): number
 // spaces and tabs (nsLineBreaker.cpp:323, :586) and doesn't hang a tab, so where the white space
 // runs into a tab, Firefox moves all of it to the next line with the tab. The walker asks once
 // per run, so a long run costs one pass.
-function staysAfterObject(segmentFlags: Uint8Array, segmentCount: number, start: number, hangingKinds: number): boolean {
+function staysAfterObject(segmentFlags: Uint8Array, segmentCount: int, start: int, hangingKinds: int): boolean {
   let after = start + 1
   while (after < segmentCount && (1 << (segmentFlags[after]! & KIND_BITS) & hangingKinds) !== 0) after++
   return after === segmentCount || (segmentFlags[after]! & KIND_BITS) !== TAB
@@ -436,14 +441,14 @@ function staysAfterObject(segmentFlags: Uint8Array, segmentCount: number, start:
 // engine shapes whole, and with `endKeepsJoin` the one the line ends at too
 // (EngineProfile, unfitHyphenRetreat).
 function returnsFromUnfitHyphen(
-  prepared: PreparedLineData,
-  lineStartSegmentIndex: number,
-  breakSegmentIndex: number,
+  segmentFlags: Uint8Array,
+  discretionaryHyphenContexts: number[] | null,
+  lineStartSegmentIndex: int,
+  breakSegmentIndex: int,
   breakWidth: number,
   fitLimit: number,
   endKeepsJoin: boolean,
 ): boolean {
-  const { discretionaryHyphenContexts, segmentFlags } = prepared
   const softHyphenIndex = breakSegmentIndex - 1
   if (softHyphenIndex < lineStartSegmentIndex || (segmentFlags[softHyphenIndex]! & KIND_BITS) !== SOFT_HYPHEN || breakWidth <= fitLimit) return false
   const overflow = breakWidth - fitLimit
@@ -451,6 +456,13 @@ function returnsFromUnfitHyphen(
   const last = endKeepsJoin ? softHyphenIndex : softHyphenIndex - 1
   if (discretionaryHyphenContexts !== null) for (let i = lineStartSegmentIndex; i <= last; i++) narrowing += discretionaryHyphenContexts[i]!
   return narrowing < overflow
+}
+
+// How many of the `count` preserved spaces that end the line move to the next one, so that the rest
+// fits: at least one, and all of them where giving one up gives no overflow back.
+function countUnfitSpaces(lineW: number, fitLimit: number, spaceAdvance: number, count: number): number {
+  if (lineW <= fitLimit) return 1
+  return spaceAdvance > 0 ? Math.min(count, Math.ceil((lineW - fitLimit) / spaceAdvance)) : count
 }
 
 // The full walker, for text the simple walkers don't cover: from a normalized line
@@ -922,7 +934,7 @@ function walkPreparedComplexLines(
                 if (spaceAdvances !== null) {
                   const count = spaceAdvances.length
                   const spaceAdvance = spaceAdvances[0]!
-                  const moved = hardBreakItemRetreat !== 'fit' || lineW <= fitLimit ? 1 : spaceAdvance > 0 ? Math.min(count, Math.ceil((lineW - fitLimit) / spaceAdvance)) : count
+                  const moved = hardBreakItemRetreat !== 'fit' ? 1 : countUnfitSpaces(lineW, fitLimit, spaceAdvance, count)
                   // The start edge of the spaces' own item is no content to leave on the line.
                   const contentStart = openingEdges !== null && openingEdges[lineStartSegmentIndex]! !== 0 ? lineStartSegmentIndex + 1 : lineStartSegmentIndex
                   if (i - 1 > contentStart || count - moved > lineStartGraphemeIndex) {
@@ -1047,7 +1059,7 @@ function walkPreparedComplexLines(
           fitBreakSegmentIndex >= 0 &&
           pendingBreakSegmentIndex === lineEndSegmentIndex &&
           lineEndGraphemeIndex === 0 &&
-          returnsFromUnfitHyphen(prepared, lineStartSegmentIndex, lineEndSegmentIndex, pendingBreakWidth, fitLimit, hyphenEndKeepsJoin)
+          returnsFromUnfitHyphen(segmentFlags, prepared.discretionaryHyphenContexts, lineStartSegmentIndex, lineEndSegmentIndex, pendingBreakWidth, fitLimit, hyphenEndKeepsJoin)
         ) {
           endSegmentIndex = fitBreakSegmentIndex
           endGraphemeIndex = 0
@@ -1071,7 +1083,7 @@ function walkPreparedComplexLines(
           (endSegmentIndex === hangEndSegmentIndex || endSegmentIndex === hangEndSegmentIndex + 1) &&
           (hangEndSegmentIndex === segmentCount || (segmentFlags[hangEndSegmentIndex]! & KIND_BITS) === HARD_BREAK)
         const paintWidth = (hangsWhereUnfit ? lineW - lineEndTrimmed : endWidth) +
-          getTerminalLetterSpacing(prepared, openingEdges, hangingKinds, lineStartSegmentIndex, lineStartGraphemeIndex, endSegmentIndex, endGraphemeIndex)
+          getTerminalLetterSpacing(letterSpacing, segmentFlags, segmentCount, openingEdges, hangingKinds, lineStartSegmentIndex, lineStartGraphemeIndex, endSegmentIndex, endGraphemeIndex)
         lineWidth = hangsWhereUnfit ? Math.max(hangStartWidth, Math.min(paintWidth, availableWidth)) : paintWidth
       }
     }
@@ -1086,6 +1098,17 @@ function walkPreparedComplexLines(
     if (singleLine || !normalizePreparedLineStart(prepared, cursor)) break
   }
   return lastLineWidth
+}
+
+// The graphemes from `first` that fit after `lineW` one by one: the first that doesn't, and the
+// line's width before it.
+function takeFittingGraphemes(fitAdvances: number[], first: int, lineW: number, fitLimit: number): { next: int, width: number } {
+  let width = lineW
+  for (let g = first; g < fitAdvances.length; g++) {
+    if (width + fitAdvances[g]! > fitLimit) return { next: g, width }
+    width += fitAdvances[g]!
+  }
+  return { next: fitAdvances.length, width }
 }
 
 // Steps one line of a fast-path handle from a normalized line start.
@@ -1116,18 +1139,17 @@ function stepPreparedSimpleLineGeometry(
   if (cursor.graphemeIndex > 0 || (startW - startTrim > fitLimit && startAdvances !== null)) {
     const fitAdvances = startAdvances!
     const startExtras = prepared.breakableLineStartExtras?.[start] ?? null
-    let g = cursor.graphemeIndex + 1
+    const g = cursor.graphemeIndex + 1
     lineW = startExtras === null ? fitAdvances[g - 1]! : fitAdvances[g - 1]! + startExtras[g - 1]!
     // A line that starts inside a padded rich-inline item, or fills its first segment, pays
     // the item's extraWidth (ParagraphSegmentData).
     const items = prepared.items
     if (items !== undefined && (g > 1 ? items.insideExtras !== null : items.fillExtras !== null)) lineW += g > 1 ? items.insideExtras![start]! : items.fillExtras![start]!
-    for (; g < fitAdvances.length; g++) {
-      if (lineW + fitAdvances[g]! > fitLimit) {
-        cursor.graphemeIndex = g
-        return lineW
-      }
-      lineW += fitAdvances[g]!
+    const taken = takeFittingGraphemes(fitAdvances, g, lineW, fitLimit)
+    lineW = taken.width
+    if (taken.next < fitAdvances.length) {
+      cursor.graphemeIndex = taken.next
+      return lineW
     }
   } else {
     lineW = startW
