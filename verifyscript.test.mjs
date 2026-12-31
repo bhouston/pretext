@@ -9,7 +9,10 @@ import { layoutNextRichInlineLineRange, materializeRichInlineLineRange, measureR
 
 // The size of the fonts below in CSS px. Emoji are 25% wider in this Canvas than on its page, as
 // Chrome and Firefox on macOS measure small ones.
-const sizeOf = (font) => parseFloat(/[\d.]+(?=px)/.exec(font)[0])
+const sizeOf = (font) => {
+  const [, size, , divisor = 1] = /([\d.]+)(px|PX)(?: \/ (\d+)\))?/.exec(font)
+  return size / divisor
+}
 const charWidth = (ch) =>
   /[\u200b\u00ad]|\p{M}/u.test(ch) ? 0 : ch === '\u{1F600}' ? 1.25 : ' \t\n'.includes(ch) ? 0.25 : ch >= '\u2e80' ? 1 : 'ilj.,'.includes(ch) ? 0.1875 : 'mWM'.includes(ch) ? 0.8125 : 0.5
 class Canvas {
@@ -118,4 +121,13 @@ const widthOnPage = (x) => [...x.text].reduce((sum, ch) => sum + (ch === '\u{1F6
 
 test('text in a px font is as wide as on the page, emoji included', () => {
   holds(sized, (x) => measureNaturalWidth(prepare(x.text, `${x.size}px Test`)) === widthOnPage(x))
+})
+
+// A finding: the property above fails for a size in px that CSS allows to be written another way.
+test('emoji keep their Canvas width where the font size is calc() or its unit is uppercase', () => {
+  for (const fontOf of [(size) => `${size}PX Test`, (size) => `calc(${size * 2}px / 2) Test`]) {
+    const found = findCounterexample(sized, (x) => measureNaturalWidth(prepare(x.text, fontOf(x.size))) === widthOnPage(x), { numRuns: 1500, seed: 1 })
+    expect(found?.input.text).toContain('\u{1F600}')
+    if (process.env.SHOW) console.log(fontOf(found.input.size), found.input.text, measureNaturalWidth(prepare(found.input.text, fontOf(found.input.size))), 'expected', widthOnPage(found.input))
+  }
 })

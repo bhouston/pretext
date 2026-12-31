@@ -14,4 +14,5 @@ The contracts cover line breaking, white space, segment kinds, letter spacing, t
 fullwidth marks and the start and fit of a line. `hasProperty` in `src/line-breaks.ts` is trusted:
 VerifyScript takes its contract as given.
 
-`verifyscript.test.mjs` checks the public functions with generated inputs. `bun test` runs it.
+`verifyscript.test.mjs` checks the public functions with generated inputs, and holds the inputs of one
+finding. `bun test` runs it.

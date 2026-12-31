@@ -148,7 +148,7 @@ type Transformed = { text: string, orig: Int32Array, skipped: Uint8Array, leftOu
  * @ensures softHyphen: implies(ch === 0xAD, result)
  * @ensures ascii: implies(ch < 0xAD, !result)
  * @ensures eightBit: implies(is8bit, result === (ch === 0xAD))
- * @ensures bidiMarks: implies(!is8bit && (ch === 0x200E || ch === 0x200F), result)
+ * @ensures bidiControls: implies(!is8bit && ch !== 0xAD, result === (ch === 0x061C || ch === 0x200E || ch === 0x200F || 0x202A <= ch && ch <= 0x202E || 0x2066 <= ch && ch <= 0x2069))
  */
 export function isDiscardable(ch: int, is8bit: boolean): boolean {
   return ch === CH_SHY || (!is8bit && isBidiControl(ch))

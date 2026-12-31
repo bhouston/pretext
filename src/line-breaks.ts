@@ -597,7 +597,7 @@ const webkitLineRules = new Map<string, WebKitLineRules>()
 /**
  * @ensures separators: implies(c === 0x2028 || c === 0x2029, result)
  * @ensures ascii: implies(c < 0x80, result === (c === 0x20 || c === 0x09 || c === 0x0A))
- * @ensures others: implies(result && c >= 0x80, c === 0x2028 || c === 0x2029)
+ * @ensures others: implies(result && !(c < 0x80), c === 0x2028 || c === 0x2029)
  */
 function isWebKitBreakableSpace(c: number): boolean {
   return c === SPACE || c === LF || c === TAB || c === LINE_SEPARATOR || c === PARAGRAPH_SEPARATOR

@@ -61,6 +61,7 @@ function countRenderedSpacingGraphemes(text: string, kind: SegmentKindCode, grap
 /**
  * @requires Number.isInteger(graphemeCount) && graphemeCount >= 0 && Number.isFinite(width) && Number.isFinite(letterSpacing)
  * @ensures none: implies(graphemeCount <= 1 || letterSpacing === 0, result === width)
+ * @ensures oneGap: implies(graphemeCount === 2, result === width + letterSpacing)
  * @ensures wider: implies(letterSpacing > 0, result >= width)
  * @ensures narrower: implies(letterSpacing < 0, result <= width)
  */

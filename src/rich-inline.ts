@@ -704,7 +704,7 @@ function getHyphenRooms(hyphenWidths: number[], itemSegments: number[], segmentI
 /**
  * @requires 0 <= flags && flags <= 255 && text.length > 0
  * @ensures softHyphen: implies(flags % 16 === SOFT_HYPHEN, result)
- * @ensures zeroWidthSpace: implies(flags % 16 === ZERO_WIDTH_BREAK, result === text.startsWith('\u00AD'))
+ * @ensures zeroWidth: implies(flags % 16 === ZERO_WIDTH_BREAK || flags % 16 === ZERO_WIDTH_GLUE, result === text.startsWith('\u00AD'))
  * @ensures text: implies(flags % 16 === TEXT || flags % 16 === SPACE || flags % 16 === TAB || flags % 16 === HARD_BREAK || flags % 16 === OBJECT, !result)
  */
 function isSoftHyphenSegment(flags: int, text: string): boolean {
